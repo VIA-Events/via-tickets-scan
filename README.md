@@ -146,7 +146,9 @@ und ohne iPad im Codemagic-Workflow **`screenshots`** (`codemagic.yaml`), der di
 fotografiert. Grundlage ist der **Screenshot-Modus** der App (`lib/screenshot.dart`): Mit
 `--dart-define=VIA_SCREENSHOT=<bildschirm>` legt die App beim Start das Demo-Event frisch an, füllt es mit
 Beispielzahlen (240 Tickets, 187 eingelassen, Verlauf zweier Eingänge, zwei gekoppelte Scanner – nur erfundene
-Namen) und öffnet den genannten Bildschirm. Ohne den Define verhält sich die App unverändert.
+Namen) und öffnet den genannten Bildschirm. Ohne den Define verhält sich die App unverändert. Mit dem Wert
+`runtime` steht der Bildschirm nicht im Build, sondern in der Datei `via_screenshot.txt` im Temp- oder
+Dokumentenordner der App – so genügt dem Workflow ein einziger Build für alle Bilder.
 
 | Bildschirm | Zeigt |
 |---|---|
@@ -164,15 +166,19 @@ Lokal ausprobieren (Android-Emulator oder Gerät): `flutter run --dart-define=VI
 **Ablauf auf Codemagic**
 
 1. Codemagic → App „via-tickets-scan" → **Start new build** → Branch `main`, Workflow **„Store-Screenshots
-   (iOS-Simulator)"** (`screenshots`). Kein Signieren, keine Integration nötig. Dauer etwa 15–25 Minuten
-   (acht Simulator-Builds, einer je Bildschirm). Voraussetzung ist `mobile_scanner` ab 7.0 (seit 01.12.2026,
-   siehe „Berechtigungen (Kamera)"): Mit 5.x brach der erste Lauf im Linker mit „Framework 'Pods_Runner' not
-   found" ab, weil die MLKit-Pods nicht für arm64-Simulatoren gebaut werden.
+   (iOS-Simulator)"** (`screenshots`). Immer **Start new build** nehmen, nicht „Rebuild" eines alten Laufs –
+   nur so kommt der neueste Commit zum Zug. Kein Signieren, keine Integration nötig. Dauer etwa 20–30 Minuten
+   (ein Simulator-Build mit `VIA_SCREENSHOT=runtime`; der Erststart der Simulatoren läuft daneben und brauchte im
+   ersten Lauf 18 Minuten). Voraussetzung ist `mobile_scanner` ab 7.0 (seit 01.12.2026, siehe „Berechtigungen
+   (Kamera)"): Mit 5.x brach der erste Lauf im Linker mit „Framework 'Pods_Runner' not found" ab, weil die
+   MLKit-Pods nicht für arm64-Simulatoren gebaut werden.
 2. Der Workflow sucht die Simulatoren „iPad Pro 13-inch (M4)" und „iPhone 16 Pro Max"; fehlen sie auf dem
    Image, nimmt er das nächste passende Gerät (Muster in `IPAD_PATTERNS` / `IPHONE_PATTERNS`) oder legt eines
-   an. Statusleiste steht auf 9:41 Uhr und vollem Akku. Der letzte Schritt prüft jede PNG-Größe mit `sips`;
-   eine unzulässige Größe lässt den Build rot werden – dann im Build-Log die Geräteliste (`simulators.txt`)
-   ansehen und die Muster anpassen.
+   an. Statusleiste steht auf 9:41 Uhr und vollem Akku. Vor jedem Start schreibt der Workflow den
+   Bildschirmnamen nach `via_screenshot.txt` im Datencontainer der App. Der letzte Schritt prüft jede PNG-Größe
+   mit `sips` und ob sich `start.png` und `scan_ok.png` unterscheiden; eine unzulässige Größe lässt den Build
+   rot werden – dann im Build-Log die Geräteliste (`simulators.txt`) ansehen und die Muster anpassen. Scheitert
+   der Build selbst, liegt das ausführliche Protokoll als Artefakt `flutter-build.log` bei.
 3. Nach dem Lauf unter **Artifacts** die PNGs herunterladen:
    `build/screenshots/ipad-13/<bildschirm>.png` (2064 × 2752) und `build/screenshots/iphone-6_9/<bildschirm>.png`
    (1320 × 2868), dazu `simulators.txt`.

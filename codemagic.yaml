@@ -102,23 +102,28 @@ workflows:
           - info@via-jugendweihe.de
 
   screenshots:
-    # Store-Screenshots ohne Mac und ohne iPad: baut die App je Bildschirm mit
-    # --dart-define=VIA_SCREENSHOT=<bildschirm> für den iOS-Simulator (Debug, unsigniert), startet sie auf
-    # einem 13-Zoll-iPad- und einem 6,9-Zoll-iPhone-Simulator und fotografiert den Bildschirm mit
-    # `xcrun simctl io … screenshot`. Ergebnis: build/screenshots/<gerät>/<bildschirm>.png als Artefakte.
+    # Store-Screenshots ohne Mac und ohne iPad: baut die App EINMAL für den iOS-Simulator (Debug, unsigniert) mit
+    # --dart-define=VIA_SCREENSHOT=runtime, startet sie je Bildschirm auf einem 13-Zoll-iPad- und einem
+    # 6,9-Zoll-iPhone-Simulator und fotografiert mit `xcrun simctl io … screenshot`. Welcher Bildschirm erscheint,
+    # steht in der Datei via_screenshot.txt, die vor jedem Start in den Datencontainer der App geschrieben wird
+    # (lib/screenshot.dart, screenshotResolve). Ergebnis: build/screenshots/<gerät>/<bildschirm>.png als Artefakte.
     # Ablauf und Zuordnung in App Store Connect: README.md, Abschnitt „Store-Screenshots".
-    # Braucht mobile_scanner ab 7.0 (Vision statt MLKit auf iOS): Die MLKit-Frameworks von 5.x/6.x haben keinen
-    # arm64-Simulator-Slice, der M2-Runner baut aber arm64 – erster Lauf am 01.12.2026 scheiterte im Linker mit
-    # „Framework 'Pods_Runner' not found".
+    #
+    # Erfahrungen aus dem ersten Lauf (01.12.2026, Build 1, rot):
+    #   - Linker „Framework 'Pods_Runner' not found": mobile_scanner 5.x band Google MLKit ein, dessen Frameworks
+    #     keinen arm64-Simulator-Slice haben. Seit mobile_scanner 7 (Vision auf iOS) entfällt das.
+    #   - Der erste Start zweier frischer Simulatoren dauerte 18 Minuten. Deshalb wird der Start hier nur angestoßen
+    #     und läuft neben dem Build; gewartet wird erst vor dem Fotografieren.
+    #   - Ein Build je Bildschirm (acht Builds) passt nicht ins Zeitlimit, daher ein Build für alle.
     name: Store-Screenshots (iOS-Simulator)
-    max_build_duration: 35 # Ziel unter 25 Minuten; Reserve für den ersten CocoaPods-Lauf
+    max_build_duration: 60 # erwartet 20–30 Minuten; Reserve für langsame Simulator-Erststarts
     instance_type: mac_mini_m2
     environment:
       flutter: stable
       xcode: latest
       cocoapods: default
       vars:
-        # Bildschirme aus lib/screenshot.dart; Reihenfolge = Reihenfolge der Builds.
+        # Bildschirme aus lib/screenshot.dart; Reihenfolge = Reihenfolge der Aufnahmen.
         SCREENS: "start scan_ok scan_used scan_invalid history hub board scan"
         BUNDLE_ID: "de.via.tickets.scan"
         # Wunschgeräte, Fallback-Muster werden der Reihe nach probiert (siehe Schritt „Simulatoren wählen").
@@ -130,9 +135,11 @@ workflows:
       - name: Flutter-Pakete
         # Analyse, Tests und Icons laufen hier nicht (Zeit); sie gehören zu den Store-Workflows oben.
         script: flutter pub get
-      - name: Simulatoren wählen und starten
+      - name: Simulatoren wählen und Start anstoßen
         script: |
+          #!/bin/bash
           set -e
+          date
           xcrun simctl list runtimes
           xcrun simctl list devices available > "$CM_BUILD_DIR/simulators.txt"
           cat "$CM_BUILD_DIR/simulators.txt"
@@ -179,38 +186,85 @@ workflows:
           echo "IPAD_UDID=$IPAD_UDID" >> "$CM_ENV"
           echo "IPHONE_UDID=$IPHONE_UDID" >> "$CM_ENV"
 
+          # Start nur anstoßen (kehrt sofort zurück); der Erststart läuft neben dem Build weiter.
           for u in "$IPAD_UDID" "$IPHONE_UDID"; do
             xcrun simctl boot "$u" || true
           done
+          date
+      - name: App bauen (ein Simulator-Build für alle Bildschirme)
+        script: |
+          #!/bin/bash
+          set -e
+          date
+          LOG="$CM_BUILD_DIR/flutter-build.log"
+          # Ausführliches Protokoll in die Datei (Artefakt), hier nur ein Lebenszeichen alle 30 Sekunden.
+          flutter build ios --simulator --debug --no-codesign --dart-define=VIA_SCREENSHOT=runtime -v > "$LOG" 2>&1 &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do
+            sleep 30
+            echo "… Build läuft ($(wc -l < "$LOG" | tr -d ' ') Protokollzeilen)"
+          done
+          rc=0
+          wait "$pid" || rc=$?
+          date
+          grep -E "Running pod install|Xcode build done|Built build/" "$LOG" || true
+          if [ "$rc" -ne 0 ]; then
+            echo "=== Build fehlgeschlagen (Code $rc) – Fehlerzeilen aus flutter-build.log ==="
+            grep -nE "error:|Error \(Xcode\)|ld: |Undefined symbol|not found|building for|EXCLUDED_ARCHS" "$LOG" | tail -n 80 || true
+            echo "=== Ende des Protokolls ==="
+            tail -n 60 "$LOG"
+            exit "$rc"
+          fi
+          ls -d "$CM_BUILD_DIR/build/ios/iphonesimulator/Runner.app"
+      - name: Fotografieren
+        script: |
+          #!/bin/bash
+          set -e
+          OUT="$CM_BUILD_DIR/build/screenshots"
+          mkdir -p "$OUT/ipad-13" "$OUT/iphone-6_9"
+          APP="$CM_BUILD_DIR/build/ios/iphonesimulator/Runner.app"
+
           for u in "$IPAD_UDID" "$IPHONE_UDID"; do
+            date
+            echo "Warte auf Simulator $u …"
             xcrun simctl bootstatus "$u" -b
             # Statusleiste wie bei Apple-Screenshots: 9:41 Uhr, voller Akku, WLAN.
             xcrun simctl status_bar "$u" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
             xcrun simctl ui "$u" appearance light || true
           done
-      - name: Bauen und fotografieren
-        script: |
-          set -e
-          OUT="$CM_BUILD_DIR/build/screenshots"
-          mkdir -p "$OUT/ipad-13" "$OUT/iphone-6_9"
-          APP="$CM_BUILD_DIR/build/ios/iphonesimulator/Runner.app"
-          for screen in $SCREENS; do
-            echo "=== Bildschirm: $screen ==="
-            flutter build ios --simulator --debug --no-codesign --dart-define=VIA_SCREENSHOT=$screen
-            for pair in "ipad-13:$IPAD_UDID" "iphone-6_9:$IPHONE_UDID"; do
-              folder="${pair%%:*}"; udid="${pair#*:}"
-              # Frischer Datenbestand je Bild: App entfernen, neu installieren, starten.
+          date
+
+          for pair in "ipad-13:$IPAD_UDID" "iphone-6_9:$IPHONE_UDID"; do
+            folder="${pair%%:*}"; udid="${pair#*:}"
+            xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl uninstall "$udid" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl install "$udid" "$APP"
+            # Datencontainer der App; gibt es ihn vor dem ersten Start noch nicht, einmal kurz starten.
+            DATA=$(xcrun simctl get_app_container "$udid" "$BUNDLE_ID" data 2>/dev/null || true)
+            if [ -z "$DATA" ]; then
+              xcrun simctl launch "$udid" "$BUNDLE_ID" || true
+              sleep 5
               xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
-              xcrun simctl uninstall "$udid" "$BUNDLE_ID" 2>/dev/null || true
-              xcrun simctl install "$udid" "$APP"
+              DATA=$(xcrun simctl get_app_container "$udid" "$BUNDLE_ID" data)
+            fi
+            echo "=== $folder: Datencontainer $DATA ==="
+            mkdir -p "$DATA/tmp" "$DATA/Documents"
+            for screen in $SCREENS; do
+              echo "--- $folder / $screen ---"
+              xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
+              # Bildschirmwahl zur Laufzeit: die App liest den Namen beim Start aus dieser Datei.
+              printf '%s' "$screen" > "$DATA/tmp/via_screenshot.txt"
+              printf '%s' "$screen" > "$DATA/Documents/via_screenshot.txt"
               xcrun simctl launch "$udid" "$BUNDLE_ID"
               sleep "$SETTLE_SECONDS"
               xcrun simctl io "$udid" screenshot --type=png "$OUT/$folder/$screen.png"
-              xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
             done
+            xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
           done
-      - name: Pixelmaße prüfen
+          date
+      - name: Bilder prüfen
         script: |
+          #!/bin/bash
           set -e
           OUT="$CM_BUILD_DIR/build/screenshots"
           # Zulässige Maße in App Store Connect (Hochformat): iPad 13 Zoll, iPhone 6,9 und 6,5 Zoll.
@@ -232,9 +286,17 @@ workflows:
             echo "Mindestens ein Bild hat keine zulässige Größe – anderes Simulatorgerät wählen (IPAD_PATTERNS / IPHONE_PATTERNS)." >&2
             exit 1
           fi
+          # Hat die Bildschirmwahl gegriffen? Dann unterscheiden sich Startseite und Scan-Ergebnis.
+          for d in "$OUT"/*/; do
+            if [ -f "$d/start.png" ] && [ -f "$d/scan_ok.png" ] && cmp -s "$d/start.png" "$d/scan_ok.png"; then
+              echo "$d: start.png und scan_ok.png sind identisch – via_screenshot.txt wurde von der App nicht gelesen." >&2
+              exit 1
+            fi
+          done
     artifacts:
       - build/screenshots/**/*.png
       - simulators.txt
+      - flutter-build.log
     publishing:
       email:
         recipients:

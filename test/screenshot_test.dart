@@ -48,6 +48,26 @@ void main() {
     expect(screenshotScreens, contains('scan_ok'));
   });
 
+  test('Bildschirmname aus Datei (Define runtime): erster Ordner mit Inhalt gewinnt', () async {
+    final a = Directory.systemTemp.createTempSync('via_ss_a');
+    final b = Directory.systemTemp.createTempSync('via_ss_b');
+    try {
+      expect(screenshotScreenFromDirs([a.path, b.path]), '');
+      File('${b.path}/$screenshotFileName').writeAsStringSync('scan_used\n');
+      expect(screenshotScreenFromDirs([a.path, b.path]), 'scan_used');
+      File('${a.path}/$screenshotFileName').writeAsStringSync('  ');
+      expect(screenshotScreenFromDirs([a.path, b.path]), 'scan_used');
+      File('${a.path}/$screenshotFileName').writeAsStringSync('board');
+      expect(screenshotScreenFromDirs([a.path, b.path]), 'board');
+      expect(screenshotScreenFromDirs(['${a.path}/gibt-es-nicht']), '');
+    } finally {
+      a.deleteSync(recursive: true);
+      b.deleteSync(recursive: true);
+    }
+    // Ohne Define bleibt es beim leeren Namen (keine Datei wird gelesen).
+    expect(await screenshotResolve(), '');
+  });
+
   test('Seed: 240 Tickets, 187 eingelassen, Verlauf und Scanner', () async {
     final localId = await seedScreenshotData('scan');
     final event = (await AppDb.eventById(localId))!;

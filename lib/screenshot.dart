@@ -8,10 +8,16 @@
 /// Bildschirme (siehe [screenshotScreens]): start, scan, scan_ok, scan_used, scan_invalid,
 /// history, hub, board. Der Ablauf auf Codemagic steht in `codemagic.yaml` (Workflow
 /// `screenshots`) und in der README unter „Store-Screenshots".
+///
+/// Mit `--dart-define=VIA_SCREENSHOT=runtime` steht der Bildschirm nicht im Build, sondern in der
+/// Datei [screenshotFileName] im Temp- oder Dokumentenordner der App (siehe [screenshotResolve]).
+/// So genügt auf Codemagic EIN Simulator-Build für alle Bilder.
 library;
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart' show getDatabasesPath;
 
 import 'db.dart';
 import 'demo.dart';
@@ -27,6 +33,43 @@ const String screenshotScreen = String.fromEnvironment('VIA_SCREENSHOT');
 bool get screenshotActive => screenshotScreen.isNotEmpty;
 
 const List<String> screenshotScreens = ['start', 'scan', 'scan_ok', 'scan_used', 'scan_invalid', 'history', 'hub', 'board'];
+
+/// Wert des Defines, bei dem der Bildschirm erst beim Start aus einer Datei gelesen wird.
+const String screenshotRuntime = 'runtime';
+
+/// Datei mit dem Bildschirmnamen (eine Zeile), die der Codemagic-Workflow vor dem Start in den
+/// Datencontainer der App schreibt: `<container>/tmp/` und `<container>/Documents/`.
+const String screenshotFileName = 'via_screenshot.txt';
+
+/// Bildschirmname aus der ersten vorhandenen Datei [screenshotFileName] in [dirs] (leer = keine).
+/// Umgebungsvariablen scheiden aus: `Platform.environment` ist auf iOS leer.
+String screenshotScreenFromDirs(List<String> dirs) {
+  for (final d in dirs) {
+    try {
+      final f = File('$d${Platform.pathSeparator}$screenshotFileName');
+      if (!f.existsSync()) continue;
+      final s = f.readAsStringSync().trim();
+      if (s.isNotEmpty) return s;
+    } catch (_) {
+      // nicht lesbar – nächster Ordner
+    }
+  }
+  return '';
+}
+
+/// Gewünschter Bildschirm: fest aus dem Define oder – bei `runtime` – aus der Datei im Container.
+Future<String> screenshotResolve() async {
+  if (screenshotScreen != screenshotRuntime) return screenshotScreen;
+  final dirs = <String>[];
+  try {
+    dirs.add(Directory.systemTemp.path); // iOS: <container>/tmp
+  } catch (_) {}
+  try {
+    dirs.add(await getDatabasesPath()); // iOS: <container>/Documents
+  } catch (_) {}
+  final s = screenshotScreenFromDirs(dirs);
+  return s.isEmpty ? 'start' : s;
+}
 
 /// Index der Demo-Gäste in `demo.dart`: 0 Anna (gültig), 1 Jonas (bereits eingelöst),
 /// 6 Sophie (storniert).
@@ -159,7 +202,8 @@ String? screenshotScanTicket(String screen) => switch (screen) {
 /// Bereitet die Daten vor und liefert den Bildschirm, der über der Eventliste geöffnet wird
 /// (null = Eventliste selbst). Unbekannte Namen fallen auf die Eventliste zurück.
 Future<Widget?> screenshotTarget() async {
-  final screen = screenshotScreens.contains(screenshotScreen) ? screenshotScreen : 'start';
+  final wanted = await screenshotResolve();
+  final screen = screenshotScreens.contains(wanted) ? wanted : 'start';
   final localId = await seedScreenshotData(screen);
   final event = await AppDb.eventById(localId);
   if (event == null || screen == 'start') return null;
