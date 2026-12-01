@@ -115,6 +115,10 @@ workflows:
     #   - Der erste Start zweier frischer Simulatoren dauerte 18 Minuten. Deshalb wird der Start hier nur angestoßen
     #     und läuft neben dem Build; gewartet wird erst vor dem Fotografieren.
     #   - Ein Build je Bildschirm (acht Builds) passt nicht ins Zeitlimit, daher ein Build für alle.
+    # Zweiter Lauf (01.12.2026, rot im letzten Schritt): Build und Maße in Ordnung, aber auf dem iPhone waren
+    # start.png und scan_ok.png identisch. Seitdem wartet der Workflow nicht mehr eine feste Zeit, sondern auf die
+    # Zeile „ready <bildschirm>" im Protokoll der App (via_screenshot_status.txt) und schreibt Auffälligkeiten nach
+    # screenshot-probleme.txt (Artefakt). Die Bilder liegen auch bei rotem Lauf unter Artifacts.
     name: Store-Screenshots (iOS-Simulator)
     max_build_duration: 60 # erwartet 20–30 Minuten; Reserve für langsame Simulator-Erststarts
     instance_type: mac_mini_m2
@@ -129,8 +133,10 @@ workflows:
         # Wunschgeräte, Fallback-Muster werden der Reihe nach probiert (siehe Schritt „Simulatoren wählen").
         IPAD_PATTERNS: "iPad Pro 13-inch (M4)|iPad Pro 13-inch|iPad Pro (12.9-inch)|iPad Air 13-inch|iPad"
         IPHONE_PATTERNS: "iPhone 16 Pro Max|iPhone 17 Pro Max|iPhone 15 Pro Max|Pro Max|iPhone"
-        # Sekunden nach dem Start, bis der Bildschirm aufgebaut ist (Debug-Build, Demo-Daten werden angelegt).
-        SETTLE_SECONDS: "9"
+        # Höchstens so viele Sekunden auf die Meldung „ready" der App warten (Debug-Build, Demo-Daten werden angelegt).
+        READY_TIMEOUT: "90"
+        # Sekunden nach „ready", bis Übergang und Ergebnis-Anzeige stehen.
+        SETTLE_SECONDS: "4"
     scripts:
       - name: Flutter-Pakete
         # Analyse, Tests und Icons laufen hier nicht (Zeit); sie gehören zu den Store-Workflows oben.
@@ -223,6 +229,8 @@ workflows:
           OUT="$CM_BUILD_DIR/build/screenshots"
           mkdir -p "$OUT/ipad-13" "$OUT/iphone-6_9"
           APP="$CM_BUILD_DIR/build/ios/iphonesimulator/Runner.app"
+          PROBLEMS="$CM_BUILD_DIR/screenshot-probleme.txt"
+          : > "$PROBLEMS"
 
           for u in "$IPAD_UDID" "$IPHONE_UDID"; do
             date
@@ -249,13 +257,36 @@ workflows:
             fi
             echo "=== $folder: Datencontainer $DATA ==="
             mkdir -p "$DATA/tmp" "$DATA/Documents"
+            logged=0
             for screen in $SCREENS; do
-              echo "--- $folder / $screen ---"
+              echo "--- $folder / $screen --- $(date +%H:%M:%S)"
               xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
               # Bildschirmwahl zur Laufzeit: die App liest den Namen beim Start aus dieser Datei.
               printf '%s' "$screen" > "$DATA/tmp/via_screenshot.txt"
               printf '%s' "$screen" > "$DATA/Documents/via_screenshot.txt"
+              rm -f "$DATA/tmp/via_screenshot_status.txt" "$DATA/Documents/via_screenshot_status.txt"
               xcrun simctl launch "$udid" "$BUNDLE_ID"
+              # Auf die Meldung der App warten: „ready <bildschirm>" im Protokoll.
+              shown=""
+              waited=0
+              while [ "$waited" -lt "$READY_TIMEOUT" ]; do
+                shown=$(cat "$DATA/tmp/via_screenshot_status.txt" "$DATA/Documents/via_screenshot_status.txt" 2>/dev/null | grep -m 1 '^ready ' || true)
+                [ -n "$shown" ] && break
+                sleep 1
+                waited=$((waited + 1))
+              done
+              echo "Protokoll der App nach ${waited}s:"
+              cat "$DATA/tmp/via_screenshot_status.txt" 2>/dev/null || cat "$DATA/Documents/via_screenshot_status.txt" 2>/dev/null || echo "(kein Protokoll)"
+              if [ "$shown" != "ready $screen" ]; then
+                echo "AUFFÄLLIG: erwartet 'ready $screen', gemeldet '${shown:-nichts}'"
+                echo "$folder/$screen: erwartet 'ready $screen', gemeldet '${shown:-nichts}' nach ${waited}s" >> "$PROBLEMS"
+                ls -la "$DATA/tmp" "$DATA/Documents" || true
+                if [ "$logged" = "0" ]; then
+                  # Einmal je Gerät: letzte Meldungen der App aus dem Systemprotokoll des Simulators.
+                  logged=1
+                  xcrun simctl spawn "$udid" log show --last 2m --style compact --predicate 'process == "Runner"' 2>/dev/null | tail -n 60 || true
+                fi
+              fi
               sleep "$SETTLE_SECONDS"
               xcrun simctl io "$udid" screenshot --type=png "$OUT/$folder/$screen.png"
             done
@@ -271,6 +302,8 @@ workflows:
           OK_IPAD="2064x2752 2048x2732"
           OK_IPHONE="1320x2868 1290x2796 1284x2778 1242x2688"
           ls "$OUT"/*/*.png >/dev/null 2>&1 || { echo "Keine Screenshots erzeugt" >&2; exit 1; }
+          # Prüfsummen: gleiche Summe = gleiches Bild (zeigt auf einen Blick, wo die Bildschirmwahl nicht griff).
+          md5 -r "$OUT"/*/*.png 2>/dev/null | sed "s|$OUT/||" || true
           fail=0
           for f in "$OUT"/*/*.png; do
             w=$(sips -g pixelWidth "$f" | awk '/pixelWidth/ {print $2}')
@@ -289,14 +322,24 @@ workflows:
           # Hat die Bildschirmwahl gegriffen? Dann unterscheiden sich Startseite und Scan-Ergebnis.
           for d in "$OUT"/*/; do
             if [ -f "$d/start.png" ] && [ -f "$d/scan_ok.png" ] && cmp -s "$d/start.png" "$d/scan_ok.png"; then
-              echo "$d: start.png und scan_ok.png sind identisch – via_screenshot.txt wurde von der App nicht gelesen." >&2
-              exit 1
+              echo "$d: start.png und scan_ok.png sind identisch – die Bildschirmwahl hat nicht gegriffen." >&2
+              fail=1
             fi
           done
+          if [ -s "$CM_BUILD_DIR/screenshot-probleme.txt" ]; then
+            echo "Auffälligkeiten beim Fotografieren (Einzelheiten im Schritt Fotografieren):" >&2
+            cat "$CM_BUILD_DIR/screenshot-probleme.txt" >&2
+            fail=1
+          fi
+          if [ "$fail" = "1" ]; then
+            echo "Die Bilder liegen trotzdem unter Artifacts – bitte ansehen, bevor sie hochgeladen werden." >&2
+            exit 1
+          fi
     artifacts:
       - build/screenshots/**/*.png
       - simulators.txt
       - flutter-build.log
+      - screenshot-probleme.txt
     publishing:
       email:
         recipients:

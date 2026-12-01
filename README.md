@@ -175,7 +175,9 @@ Lokal ausprobieren (Android-Emulator oder Gerät): `flutter run --dart-define=VI
 2. Der Workflow sucht die Simulatoren „iPad Pro 13-inch (M4)" und „iPhone 16 Pro Max"; fehlen sie auf dem
    Image, nimmt er das nächste passende Gerät (Muster in `IPAD_PATTERNS` / `IPHONE_PATTERNS`) oder legt eines
    an. Statusleiste steht auf 9:41 Uhr und vollem Akku. Vor jedem Start schreibt der Workflow den
-   Bildschirmnamen nach `via_screenshot.txt` im Datencontainer der App. Der letzte Schritt prüft jede PNG-Größe
+   Bildschirmnamen nach `via_screenshot.txt` im Datencontainer der App und wartet dann auf die Zeile
+   `ready <bildschirm>` im Protokoll der App (`via_screenshot_status.txt`, höchstens 90 Sekunden); meldet die App
+   etwas anderes oder nichts, steht das im Schritt „Fotografieren" und im Artefakt `screenshot-probleme.txt`. Der letzte Schritt prüft jede PNG-Größe
    mit `sips` und ob sich `start.png` und `scan_ok.png` unterscheiden; eine unzulässige Größe lässt den Build
    rot werden – dann im Build-Log die Geräteliste (`simulators.txt`) ansehen und die Muster anpassen. Scheitert
    der Build selbst, liegt das ausführliche Protokoll als Artefakt `flutter-build.log` bei.

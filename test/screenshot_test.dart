@@ -38,6 +38,9 @@ void main() {
         }
       },
     );
+    // Eigener Datenbankordner: hub_server_test.dart läuft parallel und nutzt den Standardordner –
+    // dieselbe Datei wäre unter Windows gesperrt.
+    await databaseFactory.setDatabasesPath(Directory.systemTemp.createTempSync('via_ss_db').path);
     final path = '${await getDatabasesPath()}/via_tickets_scan.db';
     if (File(path).existsSync()) File(path).deleteSync();
   });
@@ -66,6 +69,24 @@ void main() {
     }
     // Ohne Define bleibt es beim leeren Namen (keine Datei wird gelesen).
     expect(await screenshotResolve(), '');
+  });
+
+  test('Protokoll für den Workflow: anhängen, leeren, ohne Modus runtime keine Datei', () async {
+    final a = Directory.systemTemp.createTempSync('via_ss_c');
+    try {
+      final f = File('${a.path}/$screenshotStatusFileName');
+      screenshotMarkIn([a.path, '${a.path}/gibt-es-nicht'], 'resolved datei=hub', reset: true);
+      screenshotMarkIn([a.path], 'ready hub');
+      expect(f.readAsLinesSync(), ['resolved datei=hub', 'ready hub']);
+      screenshotMarkIn([a.path], 'resolved datei=scan', reset: true);
+      expect(f.readAsLinesSync(), ['resolved datei=scan']);
+      // Ohne Define kennt screenshotMark keinen Ordner und schreibt nichts.
+      f.deleteSync();
+      screenshotMark('ready start');
+      expect(f.existsSync(), isFalse);
+    } finally {
+      a.deleteSync(recursive: true);
+    }
   });
 
   test('Seed: 240 Tickets, 187 eingelassen, Verlauf und Scanner', () async {

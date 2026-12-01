@@ -11,7 +11,9 @@
 ///
 /// Mit `--dart-define=VIA_SCREENSHOT=runtime` steht der Bildschirm nicht im Build, sondern in der
 /// Datei [screenshotFileName] im Temp- oder Dokumentenordner der App (siehe [screenshotResolve]).
-/// So genügt auf Codemagic EIN Simulator-Build für alle Bilder.
+/// So genügt auf Codemagic EIN Simulator-Build für alle Bilder. In diesem Modus schreibt die App
+/// außerdem ein kurzes Protokoll nach [screenshotStatusFileName]; die Zeile `ready <bildschirm>`
+/// sagt dem Workflow, dass der Bildschirm steht und fotografiert werden kann.
 library;
 import 'dart:async';
 import 'dart:io';
@@ -41,6 +43,28 @@ const String screenshotRuntime = 'runtime';
 /// Datencontainer der App schreibt: `<container>/tmp/` und `<container>/Documents/`.
 const String screenshotFileName = 'via_screenshot.txt';
 
+/// Protokoll der App für den Workflow (eine Zeile je Schritt: resolved, seeded, ready, error).
+const String screenshotStatusFileName = 'via_screenshot_status.txt';
+
+/// Ordner, in denen Steuerdatei und Protokoll liegen. Bleibt außerhalb des Modus `runtime` leer –
+/// dann schreibt [screenshotMark] nichts.
+List<String> _screenshotDirs = const [];
+
+/// Zeile an das Protokoll in [dirs] anhängen ([reset] = vorher leeren). Fehler werden verschluckt.
+void screenshotMarkIn(List<String> dirs, String line, {bool reset = false}) {
+  for (final d in dirs) {
+    try {
+      File('$d${Platform.pathSeparator}$screenshotStatusFileName')
+          .writeAsStringSync('$line\n', mode: reset ? FileMode.write : FileMode.append, flush: true);
+    } catch (_) {
+      // Ordner nicht beschreibbar – das Protokoll ist nur eine Hilfe
+    }
+  }
+}
+
+/// Zeile ins Protokoll schreiben (nur im Modus `runtime`, sonst ohne Wirkung).
+void screenshotMark(String line, {bool reset = false}) => screenshotMarkIn(_screenshotDirs, line, reset: reset);
+
 /// Bildschirmname aus der ersten vorhandenen Datei [screenshotFileName] in [dirs] (leer = keine).
 /// Umgebungsvariablen scheiden aus: `Platform.environment` ist auf iOS leer.
 String screenshotScreenFromDirs(List<String> dirs) {
@@ -68,6 +92,8 @@ Future<String> screenshotResolve() async {
     dirs.add(await getDatabasesPath()); // iOS: <container>/Documents
   } catch (_) {}
   final s = screenshotScreenFromDirs(dirs);
+  _screenshotDirs = dirs;
+  screenshotMark('resolved datei=${s.isEmpty ? '-' : s} ordner=${dirs.join(' | ')}', reset: true);
   return s.isEmpty ? 'start' : s;
 }
 
@@ -200,37 +226,60 @@ String? screenshotScanTicket(String screen) => switch (screen) {
     };
 
 /// Bereitet die Daten vor und liefert den Bildschirm, der über der Eventliste geöffnet wird
-/// (null = Eventliste selbst). Unbekannte Namen fallen auf die Eventliste zurück.
+/// (null = Eventliste selbst). Unbekannte Namen fallen auf die Eventliste zurück; scheitert die
+/// Vorbereitung, startet die App trotzdem mit der Eventliste (Fehler steht im Protokoll).
 Future<Widget?> screenshotTarget() async {
-  final wanted = await screenshotResolve();
-  final screen = screenshotScreens.contains(wanted) ? wanted : 'start';
-  final localId = await seedScreenshotData(screen);
-  final event = await AppDb.eventById(localId);
-  if (event == null || screen == 'start') return null;
-  switch (screen) {
-    case 'history':
-      return HistoryScreen(event: event);
-    case 'hub':
-      try {
-        await HubRegistry.start(event, _hubName, () {});
-      } catch (_) {
-        // Ohne Netz bleibt der Hub aus – der Bildschirm zeigt dann „Hub aus".
-      }
-      return HubScreen(event: event);
-    case 'board':
-      return CounterBoardScreen(event: event);
-    default:
-      return ScanScreen(event: event, screenshotTicketUuid: screenshotScanTicket(screen));
+  try {
+    final wanted = await screenshotResolve();
+    final screen = screenshotScreens.contains(wanted) ? wanted : 'start';
+    _screenshotShown = screen;
+    final localId = await seedScreenshotData(screen);
+    screenshotMark('seeded $screen');
+    final event = await AppDb.eventById(localId);
+    if (event == null || screen == 'start') {
+      _screenshotShown = 'start';
+      return null;
+    }
+    switch (screen) {
+      case 'history':
+        return HistoryScreen(event: event);
+      case 'hub':
+        try {
+          await HubRegistry.start(event, _hubName, () {});
+        } catch (_) {
+          // Ohne Netz bleibt der Hub aus – der Bildschirm zeigt dann „Hub aus".
+        }
+        return HubScreen(event: event);
+      case 'board':
+        return CounterBoardScreen(event: event);
+      default:
+        return ScanScreen(event: event, screenshotTicketUuid: screenshotScanTicket(screen));
+    }
+  } catch (e) {
+    screenshotMark('error $e');
+    _screenshotShown = 'start';
+    return null;
   }
 }
 
+/// Bildschirm, der tatsächlich gezeigt wird (für die Zeile `ready …` im Protokoll).
+String _screenshotShown = 'start';
 bool _screenshotOpened = false;
 
-/// Öffnet den Ziel-Bildschirm einmalig nach dem ersten Frame über der Eventliste.
+/// Öffnet den Ziel-Bildschirm einmalig nach dem ersten Frame über der Eventliste und meldet dem
+/// Workflow mit `ready <bildschirm>`, dass er steht. Ohne Screenshot-Modus ohne Wirkung.
 void screenshotOpen(GlobalKey<NavigatorState> navigator, Widget? target) {
-  if (target == null || _screenshotOpened) return;
+  if (!screenshotActive || _screenshotOpened) return;
   _screenshotOpened = true;
-  WidgetsBinding.instance.addPostFrameCallback((_) {
+  final binding = WidgetsBinding.instance;
+  binding.addPostFrameCallback((_) {
+    if (target == null) {
+      screenshotMark('ready $_screenshotShown');
+      return;
+    }
     unawaited(navigator.currentState?.push(MaterialPageRoute<void>(builder: (_) => target)));
+    // Der nächste Frame zeigt den Ziel-Bildschirm.
+    binding.addPostFrameCallback((_) => screenshotMark('ready $_screenshotShown'));
+    binding.ensureVisualUpdate();
   });
 }
