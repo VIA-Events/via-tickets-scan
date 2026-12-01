@@ -44,7 +44,8 @@ ein Build-Dienst mit Mac-Runnern, der direkt zu TestFlight und in den App Store 
 
 ## Screenshots
 
-Pflicht: iPhone 6,9 Zoll (1320 × 2868; 6,5 Zoll 1284 × 2778 oder 1242 × 2688 werden ebenfalls angenommen) und iPad
+Pflicht: iPhone 6,3 Zoll (1206 × 2622; 6,1 Zoll mit 1179 × 2556 wird ebenfalls angenommen, 6,9 Zoll mit
+1320 × 2868 seit Dezember 2026 nicht mehr) und iPad
 13 Zoll (2064 × 2752 oder 2048 × 2732), weil die App iPad unterstützt. **Erzeugung ohne Mac und ohne iPad:** Codemagic-Workflow
 `screenshots` – Ablauf in der `README.md`, Abschnitt „Store-Screenshots" (Simulator, Demo-Daten, nur erfundene Namen).
 

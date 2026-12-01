@@ -141,7 +141,9 @@ Erzeugung der Plattform-Icons mit `dart run flutter_launcher_icons`.
 
 ## Store-Screenshots (01.12.2026)
 
-Apple verlangt Bilder für iPhone 6,9 Zoll (1320 × 2868) und iPad 13 Zoll (2064 × 2752). Beides entsteht ohne Mac
+Apple verlangt Bilder für iPhone 6,3 Zoll (1206 × 2622; 6,1 Zoll mit 1179 × 2556 geht ebenfalls) und iPad 13 Zoll
+(2064 × 2752). Bilder vom 6,9-Zoll-iPhone (1320 × 2868) lehnt App Store Connect seit Dezember 2026 mit „Die
+Dateiabmessungen sind ungültig" ab. Beides entsteht ohne Mac
 und ohne iPad im Codemagic-Workflow **`screenshots`** (`codemagic.yaml`), der die App auf iOS-Simulatoren
 fotografiert. Grundlage ist der **Screenshot-Modus** der App (`lib/screenshot.dart`): Mit
 `--dart-define=VIA_SCREENSHOT=<bildschirm>` legt die App beim Start das Demo-Event frisch an, füllt es mit
@@ -174,7 +176,7 @@ Lokal ausprobieren (Android-Emulator oder Gerät): `flutter run --dart-define=VI
    ersten Lauf 18 Minuten). Voraussetzung ist `mobile_scanner` ab 7.0 (seit 01.12.2026, siehe „Berechtigungen
    (Kamera)"): Mit 5.x brach der erste Lauf im Linker mit „Framework 'Pods_Runner' not found" ab, weil die
    MLKit-Pods nicht für arm64-Simulatoren gebaut werden.
-2. Der Workflow sucht die Simulatoren „iPad Pro 13-inch (M4)" und „iPhone 16 Pro Max"; fehlen sie auf dem
+2. Der Workflow sucht die Simulatoren „iPad Pro 13-inch (M4)" und „iPhone 17 Pro" (6,3 Zoll); fehlen sie auf dem
    Image, nimmt er das nächste passende Gerät (Muster in `IPAD_PATTERNS` / `IPHONE_PATTERNS`) oder legt eines
    an. Statusleiste steht auf 9:41 Uhr und vollem Akku. Vor jedem Start schreibt der Workflow den
    Bildschirmnamen nach `via_screenshot.txt` im Datencontainer der App und wartet dann auf die Zeile
@@ -184,10 +186,10 @@ Lokal ausprobieren (Android-Emulator oder Gerät): `flutter run --dart-define=VI
    rot werden – dann im Build-Log die Geräteliste (`simulators.txt`) ansehen und die Muster anpassen. Scheitert
    der Build selbst, liegt das ausführliche Protokoll als Artefakt `flutter-build.log` bei.
 3. Nach dem Lauf unter **Artifacts** die PNGs herunterladen:
-   `build/screenshots/ipad-13/<bildschirm>.png` (2064 × 2752) und `build/screenshots/iphone-6_9/<bildschirm>.png`
-   (1320 × 2868), dazu `simulators.txt`.
-4. In App Store Connect → App → Version → **App-Vorschau und Screenshots**: die Bilder aus `iphone-6_9/` beim
-   „iPhone 6,9"-Display" ablegen (Apple nutzt sie auch für 6,5 Zoll), die aus `ipad-13/` beim „iPad 13"-Display".
+   `build/screenshots/ipad-13/<bildschirm>.png` (2064 × 2752) und `build/screenshots/iphone-6_3/<bildschirm>.png`
+   (1206 × 2622), dazu `simulators.txt`.
+4. In App Store Connect → App → Version → **App-Vorschau und Screenshots**: die Bilder aus `iphone-6_3/` beim
+   Reiter „iPhone mit Dynamic Island (mittleres Display)" ablegen, die aus `ipad-13/` beim „iPad 13"-Display".
    Reihenfolge für den Store: `scan_ok`, `scan_used`, `scan`, `board`, `history`, `hub`, `start`; `scan_invalid`
    nach Bedarf. Mindestens ein Bild je Display-Gruppe ist Pflicht, bis zu zehn sind erlaubt.
 

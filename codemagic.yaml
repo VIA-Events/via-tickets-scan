@@ -104,7 +104,7 @@ workflows:
   screenshots:
     # Store-Screenshots ohne Mac und ohne iPad: baut die App EINMAL für den iOS-Simulator (Debug, ohne Zertifikat) mit
     # --dart-define=VIA_SCREENSHOT=runtime, startet sie je Bildschirm auf einem 13-Zoll-iPad- und einem
-    # 6,9-Zoll-iPhone-Simulator und fotografiert mit `xcrun simctl io … screenshot`. Welcher Bildschirm erscheint,
+    # 6,3-Zoll-iPhone-Simulator und fotografiert mit `xcrun simctl io … screenshot`. Welcher Bildschirm erscheint,
     # steht in der Datei via_screenshot.txt, die vor jedem Start in den Datencontainer der App geschrieben wird
     # (lib/screenshot.dart, screenshotResolve). Ergebnis: build/screenshots/<gerät>/<bildschirm>.png als Artefakte.
     # Ablauf und Zuordnung in App Store Connect: README.md, Abschnitt „Store-Screenshots".
@@ -124,6 +124,10 @@ workflows:
     # alle 16 Aufnahmen zeigten das weiße Startbild. Deshalb baut der Workflow jetzt wie `flutter run` mit der
     # lokalen Simulator-Signatur (Identität „-", kein Zertifikat nötig), und der Screenshot-Modus hält die
     # Zugangsdaten des Demo-Events nur im Arbeitsspeicher (lib/secure_store.dart).
+    # Vierter Lauf (01.12.2026, grün): iPad-Bilder von App Store Connect angenommen, die iPhone-Bilder nicht
+    # („Die Dateiabmessungen sind ungültig"). App Store Connect nimmt für das iPhone nur noch 6,1/6,3 Zoll an
+    # (1206 x 2622 oder 1179 x 2556), nicht mehr 6,9 Zoll (1320 x 2868). Deshalb fotografiert der Workflow
+    # jetzt ein 6,3-Zoll-iPhone (Ordner iphone-6_3).
     name: Store-Screenshots (iOS-Simulator)
     max_build_duration: 60 # erwartet 20–30 Minuten; Reserve für langsame Simulator-Erststarts
     instance_type: mac_mini_m2
@@ -137,7 +141,9 @@ workflows:
         BUNDLE_ID: "de.via.tickets.scan"
         # Wunschgeräte, Fallback-Muster werden der Reihe nach probiert (siehe Schritt „Simulatoren wählen").
         IPAD_PATTERNS: "iPad Pro 13-inch (M4)|iPad Pro 13-inch|iPad Pro (12.9-inch)|iPad Air 13-inch|iPad"
-        IPHONE_PATTERNS: "iPhone 16 Pro Max|iPhone 17 Pro Max|iPhone 15 Pro Max|Pro Max|iPhone"
+        # iPhone mit 6,3 oder 6,1 Zoll. Die Klammer am Ende gehört zum Muster: ohne sie träfe „iPhone 17 Pro"
+        # auch das „iPhone 17 Pro Max" (6,9 Zoll), dessen Bilder App Store Connect ablehnt.
+        IPHONE_PATTERNS: "iPhone 17 Pro (|iPhone 17 (|iPhone 16 Pro (|iPhone 16 (|iPhone 15 Pro (|iPhone 15 ("
         # Höchstens so viele Sekunden auf die Meldung „ready" der App warten (Debug-Build, Demo-Daten werden angelegt).
         READY_TIMEOUT: "90"
         # Sekunden nach „ready", bis Übergang und Ergebnis-Anzeige stehen.
@@ -233,7 +239,7 @@ workflows:
           #!/bin/bash
           set -e
           OUT="$CM_BUILD_DIR/build/screenshots"
-          mkdir -p "$OUT/ipad-13" "$OUT/iphone-6_9"
+          mkdir -p "$OUT/ipad-13" "$OUT/iphone-6_3"
           APP="$CM_BUILD_DIR/build/ios/iphonesimulator/Runner.app"
           PROBLEMS="$CM_BUILD_DIR/screenshot-probleme.txt"
           : > "$PROBLEMS"
@@ -248,7 +254,7 @@ workflows:
           done
           date
 
-          for pair in "ipad-13:$IPAD_UDID" "iphone-6_9:$IPHONE_UDID"; do
+          for pair in "ipad-13:$IPAD_UDID" "iphone-6_3:$IPHONE_UDID"; do
             folder="${pair%%:*}"; udid="${pair#*:}"
             xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl uninstall "$udid" "$BUNDLE_ID" 2>/dev/null || true
@@ -304,9 +310,9 @@ workflows:
           #!/bin/bash
           set -e
           OUT="$CM_BUILD_DIR/build/screenshots"
-          # Zulässige Maße in App Store Connect (Hochformat): iPad 13 Zoll, iPhone 6,9 und 6,5 Zoll.
+          # Zulässige Maße in App Store Connect (Hochformat): iPad 13 Zoll, iPhone 6,3 und 6,1 Zoll.
           OK_IPAD="2064x2752 2048x2732"
-          OK_IPHONE="1320x2868 1290x2796 1284x2778 1242x2688"
+          OK_IPHONE="1206x2622 1179x2556"
           ls "$OUT"/*/*.png >/dev/null 2>&1 || { echo "Keine Screenshots erzeugt" >&2; exit 1; }
           # Doppelte Bilder? Im zweiten Lauf zeigten alle Aufnahmen dasselbe weiße Startbild. Jeder Bildschirm sieht
           # anders aus – zwei gleiche Dateien in einem Ordner sind deshalb immer ein Fehler.
