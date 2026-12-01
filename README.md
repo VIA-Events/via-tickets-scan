@@ -167,7 +167,9 @@ Lokal ausprobieren (Android-Emulator oder Gerät): `flutter run --dart-define=VI
 
 1. Codemagic → App „via-tickets-scan" → **Start new build** → Branch `main`, Workflow **„Store-Screenshots
    (iOS-Simulator)"** (`screenshots`). Immer **Start new build** nehmen, nicht „Rebuild" eines alten Laufs –
-   nur so kommt der neueste Commit zum Zug. Kein Signieren, keine Integration nötig. Dauer etwa 20–30 Minuten
+   nur so kommt der neueste Commit zum Zug. Kein Zertifikat, keine Integration nötig (Xcode signiert
+   Simulator-Builds lokal; mit `--no-codesign` fehlt der App der Schlüsselbund – deshalb hält der Screenshot-Modus
+   die Zugangsdaten des Demo-Events zusätzlich nur im Arbeitsspeicher). Dauer etwa 20–30 Minuten
    (ein Simulator-Build mit `VIA_SCREENSHOT=runtime`; der Erststart der Simulatoren läuft daneben und brauchte im
    ersten Lauf 18 Minuten). Voraussetzung ist `mobile_scanner` ab 7.0 (seit 01.12.2026, siehe „Berechtigungen
    (Kamera)"): Mit 5.x brach der erste Lauf im Linker mit „Framework 'Pods_Runner' not found" ab, weil die

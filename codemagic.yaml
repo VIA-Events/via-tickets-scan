@@ -102,7 +102,7 @@ workflows:
           - info@via-jugendweihe.de
 
   screenshots:
-    # Store-Screenshots ohne Mac und ohne iPad: baut die App EINMAL für den iOS-Simulator (Debug, unsigniert) mit
+    # Store-Screenshots ohne Mac und ohne iPad: baut die App EINMAL für den iOS-Simulator (Debug, ohne Zertifikat) mit
     # --dart-define=VIA_SCREENSHOT=runtime, startet sie je Bildschirm auf einem 13-Zoll-iPad- und einem
     # 6,9-Zoll-iPhone-Simulator und fotografiert mit `xcrun simctl io … screenshot`. Welcher Bildschirm erscheint,
     # steht in der Datei via_screenshot.txt, die vor jedem Start in den Datencontainer der App geschrieben wird
@@ -119,6 +119,11 @@ workflows:
     # start.png und scan_ok.png identisch. Seitdem wartet der Workflow nicht mehr eine feste Zeit, sondern auf die
     # Zeile „ready <bildschirm>" im Protokoll der App (via_screenshot_status.txt) und schreibt Auffälligkeiten nach
     # screenshot-probleme.txt (Artefakt). Die Bilder liegen auch bei rotem Lauf unter Artifacts.
+    # Ursache der leeren Bilder des zweiten Laufs: Mit --no-codesign (CODE_SIGNING_ALLOWED=NO) hat die App keine
+    # Berechtigungen und damit keinen Schlüsselbund; das Anlegen des Demo-Events scheiterte vor dem ersten Bild und
+    # alle 16 Aufnahmen zeigten das weiße Startbild. Deshalb baut der Workflow jetzt wie `flutter run` mit der
+    # lokalen Simulator-Signatur (Identität „-", kein Zertifikat nötig), und der Screenshot-Modus hält die
+    # Zugangsdaten des Demo-Events nur im Arbeitsspeicher (lib/secure_store.dart).
     name: Store-Screenshots (iOS-Simulator)
     max_build_duration: 60 # erwartet 20–30 Minuten; Reserve für langsame Simulator-Erststarts
     instance_type: mac_mini_m2
@@ -204,7 +209,8 @@ workflows:
           date
           LOG="$CM_BUILD_DIR/flutter-build.log"
           # Ausführliches Protokoll in die Datei (Artefakt), hier nur ein Lebenszeichen alle 30 Sekunden.
-          flutter build ios --simulator --debug --no-codesign --dart-define=VIA_SCREENSHOT=runtime -v > "$LOG" 2>&1 &
+          # Ohne --no-codesign: Simulator-Builds signiert Xcode lokal („Sign to Run Locally"), ein Zertifikat braucht es nicht.
+          flutter build ios --simulator --debug --dart-define=VIA_SCREENSHOT=runtime -v > "$LOG" 2>&1 &
           pid=$!
           while kill -0 "$pid" 2>/dev/null; do
             sleep 30
@@ -302,6 +308,18 @@ workflows:
           OK_IPAD="2064x2752 2048x2732"
           OK_IPHONE="1320x2868 1290x2796 1284x2778 1242x2688"
           ls "$OUT"/*/*.png >/dev/null 2>&1 || { echo "Keine Screenshots erzeugt" >&2; exit 1; }
+          # Doppelte Bilder? Im zweiten Lauf zeigten alle Aufnahmen dasselbe weiße Startbild. Jeder Bildschirm sieht
+          # anders aus – zwei gleiche Dateien in einem Ordner sind deshalb immer ein Fehler.
+          for d in "$OUT"/*/; do
+            files=("$d"*.png)
+            for ((i = 0; i < ${#files[@]}; i++)); do
+              for ((j = i + 1; j < ${#files[@]}; j++)); do
+                if cmp -s "${files[$i]}" "${files[$j]}"; then
+                  echo "${files[$i]#$OUT/} und ${files[$j]#$OUT/} sind identisch" >> "$CM_BUILD_DIR/screenshot-probleme.txt"
+                fi
+              done
+            done
+          done
           # Prüfsummen: gleiche Summe = gleiches Bild (zeigt auf einen Blick, wo die Bildschirmwahl nicht griff).
           md5 -r "$OUT"/*/*.png 2>/dev/null | sed "s|$OUT/||" || true
           fail=0
