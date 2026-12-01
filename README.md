@@ -9,7 +9,7 @@ Version `1.0.0+3` (siehe `pubspec.yaml`). Betrieb online gegen den Shop oder im 
 
 Seit 01.10.2026 liegen `android/` und `ios/` im Repo (Bundle-ID `de.via.tickets.scan`, Kamera- und
 Lokalnetz-Berechtigungen gesetzt, iOS-Ziel 15.0). Flutter 3.47.5 ist lokal unter `C:\src\flutter` installiert;
-`flutter analyze` und `flutter test` (25 Tests, darunter ein Hub-End-to-End-Test über echten HTTP-Server und SQLite)
+`flutter analyze` und `flutter test` (28 Tests, darunter ein Hub-End-to-End-Test über echten HTTP-Server und SQLite)
 laufen dort. iOS-Builds über Codemagic (`codemagic.yaml`), siehe `store/appstore-veroeffentlichung.md`.
 Hub-Modus: `docs/hub-modus.md`.
 
@@ -89,6 +89,7 @@ Android EncryptedSharedPreferences), nicht in SQLite.
 | `lib/hub/hub_server.dart` | HTTP-Server (dart:io) mit der Scan-API des Plugins auf Port 8787 |
 | `lib/screens/hub.dart` | Hub-Bildschirm (Start/Stop, QR, Scanner, Einstellungen) + Vollbild-Zählertafel |
 | `lib/demo.dart` | Demo-Event ohne Shop (lokales Secret, QR-Liste, Scan-Simulation) |
+| `lib/screenshot.dart` | Screenshot-Modus für Store-Bilder (`--dart-define=VIA_SCREENSHOT=…`, Demo-Daten, Bildschirmauswahl) |
 | `lib/sounds.dart` | Scan-Töne (assets/sounds, erzeugt mit tools) |
 | `lib/main.dart` | Eventliste (mehrere Kopplungen, auch verschiedener Shops); Entfernen = `revoke-self` (best-effort) + Secure Storage + SQLite löschen; Hintergrund-Sync aller Events beim Start |
 | `lib/screens/pair.dart` | Pairing-QR scannen → `POST /scan/pair`; Erfolg sofort nach dem Speichern, Manifest lädt danach mit Fortschritt |
@@ -131,8 +132,51 @@ nötig, identische Offline-Fähigkeit). `riverpod` und `dio` wie vorgesehen.
 
 Vorbereitung liegt in `store/`: `appstore-veroeffentlichung.md` (Schritt-für-Schritt, Review-Hinweise, Screenshots),
 `beschreibung.md` (Store-Texte), `datenschutz.md` (Datenschutzerklärung + Apple-Fragebogen). Cloud-Build ohne Mac über
-Codemagic: `codemagic.yaml` (Workflows `ios-appstore` → TestFlight, `android-release` → APK/AAB). App-Icon in `assets/icon/`,
+Codemagic: `codemagic.yaml` (Workflows `ios-appstore` → TestFlight, `android-release` → APK/AAB, `screenshots` → Store-Bilder, siehe unten). App-Icon in `assets/icon/`,
 Erzeugung der Plattform-Icons mit `dart run flutter_launcher_icons`.
+
+## Store-Screenshots (01.12.2026)
+
+Apple verlangt Bilder für iPhone 6,9 Zoll (1320 × 2868) und iPad 13 Zoll (2064 × 2752). Beides entsteht ohne Mac
+und ohne iPad im Codemagic-Workflow **`screenshots`** (`codemagic.yaml`), der die App auf iOS-Simulatoren
+fotografiert. Grundlage ist der **Screenshot-Modus** der App (`lib/screenshot.dart`): Mit
+`--dart-define=VIA_SCREENSHOT=<bildschirm>` legt die App beim Start das Demo-Event frisch an, füllt es mit
+Beispielzahlen (240 Tickets, 187 eingelassen, Verlauf zweier Eingänge, zwei gekoppelte Scanner – nur erfundene
+Namen) und öffnet den genannten Bildschirm. Ohne den Define verhält sich die App unverändert.
+
+| Bildschirm | Zeigt |
+|---|---|
+| `start` | Eventliste mit dem Demo-Event |
+| `scan` | Scan-Bildschirm mit Zähler 187 / 239 und Scanrahmen (dunkler Platzhalter statt Kamera) |
+| `scan_ok` | Grün „Gültig" mit Name, Platz groß, Kategorie, Ticket (bleibt stehen, kein Countdown) |
+| `scan_used` | Gelb „Bereits eingelöst" mit Erstscan 09:48 Uhr am Eingang Nord und Knopf „Auslass buchen" |
+| `scan_invalid` | Rot „Storniert" |
+| `history` | Scan-Verlauf mit Zählern Gültig / Bereits eingelöst / Ungültig |
+| `hub` | Hub-Bildschirm: Hub läuft, Pairing-QR, Zähler, zwei gekoppelte Scanner |
+| `board` | Vollbild-Zählertafel (187 von 239, Prozent, Scans je Eingang) |
+
+Lokal ausprobieren (Android-Emulator oder Gerät): `flutter run --dart-define=VIA_SCREENSHOT=scan_ok`.
+
+**Ablauf auf Codemagic**
+
+1. Codemagic → App „via-tickets-scan" → **Start new build** → Branch `main`, Workflow **„Store-Screenshots
+   (iOS-Simulator)"** (`screenshots`). Kein Signieren, keine Integration nötig. Dauer etwa 15–25 Minuten
+   (acht Simulator-Builds, einer je Bildschirm).
+2. Der Workflow sucht die Simulatoren „iPad Pro 13-inch (M4)" und „iPhone 16 Pro Max"; fehlen sie auf dem
+   Image, nimmt er das nächste passende Gerät (Muster in `IPAD_PATTERNS` / `IPHONE_PATTERNS`) oder legt eines
+   an. Statusleiste steht auf 9:41 Uhr und vollem Akku. Der letzte Schritt prüft jede PNG-Größe mit `sips`;
+   eine unzulässige Größe lässt den Build rot werden – dann im Build-Log die Geräteliste (`simulators.txt`)
+   ansehen und die Muster anpassen.
+3. Nach dem Lauf unter **Artifacts** die PNGs herunterladen:
+   `build/screenshots/ipad-13/<bildschirm>.png` (2064 × 2752) und `build/screenshots/iphone-6_9/<bildschirm>.png`
+   (1320 × 2868), dazu `simulators.txt`.
+4. In App Store Connect → App → Version → **App-Vorschau und Screenshots**: die Bilder aus `iphone-6_9/` beim
+   „iPhone 6,9"-Display" ablegen (Apple nutzt sie auch für 6,5 Zoll), die aus `ipad-13/` beim „iPad 13"-Display".
+   Reihenfolge für den Store: `scan_ok`, `scan_used`, `scan`, `board`, `history`, `hub`, `start`; `scan_invalid`
+   nach Bedarf. Mindestens ein Bild je Display-Gruppe ist Pflicht, bis zu zehn sind erlaubt.
+
+Für den Play Store dieselben Motive mit `flutter run --dart-define=…` auf einem Android-Gerät oder -Emulator
+aufnehmen (Play akzeptiert beliebige Größen ab 320 px, Seitenverhältnis bis 2:1).
 
 ## Design (01.10.2026)
 

@@ -100,3 +100,142 @@ workflows:
       email:
         recipients:
           - info@via-jugendweihe.de
+
+  screenshots:
+    # Store-Screenshots ohne Mac und ohne iPad: baut die App je Bildschirm mit
+    # --dart-define=VIA_SCREENSHOT=<bildschirm> für den iOS-Simulator (Debug, unsigniert), startet sie auf
+    # einem 13-Zoll-iPad- und einem 6,9-Zoll-iPhone-Simulator und fotografiert den Bildschirm mit
+    # `xcrun simctl io … screenshot`. Ergebnis: build/screenshots/<gerät>/<bildschirm>.png als Artefakte.
+    # Ablauf und Zuordnung in App Store Connect: README.md, Abschnitt „Store-Screenshots".
+    name: Store-Screenshots (iOS-Simulator)
+    max_build_duration: 35 # Ziel unter 25 Minuten; Reserve für den ersten CocoaPods-Lauf
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+      vars:
+        # Bildschirme aus lib/screenshot.dart; Reihenfolge = Reihenfolge der Builds.
+        SCREENS: "start scan_ok scan_used scan_invalid history hub board scan"
+        BUNDLE_ID: "de.via.tickets.scan"
+        # Wunschgeräte, Fallback-Muster werden der Reihe nach probiert (siehe Schritt „Simulatoren wählen").
+        IPAD_PATTERNS: "iPad Pro 13-inch (M4)|iPad Pro 13-inch|iPad Pro (12.9-inch)|iPad Air 13-inch|iPad"
+        IPHONE_PATTERNS: "iPhone 16 Pro Max|iPhone 17 Pro Max|iPhone 15 Pro Max|Pro Max|iPhone"
+        # Sekunden nach dem Start, bis der Bildschirm aufgebaut ist (Debug-Build, Demo-Daten werden angelegt).
+        SETTLE_SECONDS: "9"
+    scripts:
+      - name: Flutter-Pakete
+        # Analyse, Tests und Icons laufen hier nicht (Zeit); sie gehören zu den Store-Workflows oben.
+        script: flutter pub get
+      - name: Simulatoren wählen und starten
+        script: |
+          set -e
+          xcrun simctl list runtimes
+          xcrun simctl list devices available > "$CM_BUILD_DIR/simulators.txt"
+          cat "$CM_BUILD_DIR/simulators.txt"
+
+          # Erstes verfügbares Gerät, dessen Name eines der Muster (durch | getrennt) enthält.
+          find_udid() {
+            local patterns="$1" p
+            IFS='|' read -ra parts <<< "$patterns"
+            for p in "${parts[@]}"; do
+              local line
+              line=$(grep -F "$p" "$CM_BUILD_DIR/simulators.txt" | grep -v unavailable | head -n 1 || true)
+              if [ -n "$line" ]; then
+                echo "$line" | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -n 1
+                return 0
+              fi
+            done
+            return 1
+          }
+          # Gibt es kein passendes Gerät, eines aus dem Gerätetyp mit der neuesten iOS-Laufzeit anlegen.
+          create_device() {
+            local patterns="$1" label="$2" p
+            local runtime
+            runtime=$(xcrun simctl list runtimes | grep -E '^iOS' | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+' | tail -n 1)
+            [ -n "$runtime" ] || { echo "Keine iOS-Laufzeit gefunden" >&2; return 1; }
+            IFS='|' read -ra parts <<< "$patterns"
+            for p in "${parts[@]}"; do
+              local type
+              type=$(xcrun simctl list devicetypes | grep -F "$p" | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.[A-Za-z0-9-]+' | head -n 1 || true)
+              if [ -n "$type" ]; then
+                echo "Lege Simulator an: $label ($type, $runtime)" >&2
+                xcrun simctl create "$label" "$type" "$runtime"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          IPAD_UDID=$(find_udid "$IPAD_PATTERNS" || create_device "$IPAD_PATTERNS" "VIA iPad" || true)
+          IPHONE_UDID=$(find_udid "$IPHONE_PATTERNS" || create_device "$IPHONE_PATTERNS" "VIA iPhone" || true)
+          [ -n "$IPAD_UDID" ] || { echo "Kein iPad-Simulator gefunden" >&2; exit 1; }
+          [ -n "$IPHONE_UDID" ] || { echo "Kein iPhone-Simulator gefunden" >&2; exit 1; }
+          echo "iPad:   $IPAD_UDID   $(xcrun simctl list devices | grep "$IPAD_UDID")"
+          echo "iPhone: $IPHONE_UDID   $(xcrun simctl list devices | grep "$IPHONE_UDID")"
+          echo "IPAD_UDID=$IPAD_UDID" >> "$CM_ENV"
+          echo "IPHONE_UDID=$IPHONE_UDID" >> "$CM_ENV"
+
+          for u in "$IPAD_UDID" "$IPHONE_UDID"; do
+            xcrun simctl boot "$u" || true
+          done
+          for u in "$IPAD_UDID" "$IPHONE_UDID"; do
+            xcrun simctl bootstatus "$u" -b
+            # Statusleiste wie bei Apple-Screenshots: 9:41 Uhr, voller Akku, WLAN.
+            xcrun simctl status_bar "$u" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+            xcrun simctl ui "$u" appearance light || true
+          done
+      - name: Bauen und fotografieren
+        script: |
+          set -e
+          OUT="$CM_BUILD_DIR/build/screenshots"
+          mkdir -p "$OUT/ipad-13" "$OUT/iphone-6_9"
+          APP="$CM_BUILD_DIR/build/ios/iphonesimulator/Runner.app"
+          for screen in $SCREENS; do
+            echo "=== Bildschirm: $screen ==="
+            flutter build ios --simulator --debug --no-codesign --dart-define=VIA_SCREENSHOT=$screen
+            for pair in "ipad-13:$IPAD_UDID" "iphone-6_9:$IPHONE_UDID"; do
+              folder="${pair%%:*}"; udid="${pair#*:}"
+              # Frischer Datenbestand je Bild: App entfernen, neu installieren, starten.
+              xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
+              xcrun simctl uninstall "$udid" "$BUNDLE_ID" 2>/dev/null || true
+              xcrun simctl install "$udid" "$APP"
+              xcrun simctl launch "$udid" "$BUNDLE_ID"
+              sleep "$SETTLE_SECONDS"
+              xcrun simctl io "$udid" screenshot --type=png "$OUT/$folder/$screen.png"
+              xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
+            done
+          done
+      - name: Pixelmaße prüfen
+        script: |
+          set -e
+          OUT="$CM_BUILD_DIR/build/screenshots"
+          # Zulässige Maße in App Store Connect (Hochformat): iPad 13 Zoll, iPhone 6,9 und 6,5 Zoll.
+          OK_IPAD="2064x2752 2048x2732"
+          OK_IPHONE="1320x2868 1290x2796 1284x2778 1242x2688"
+          ls "$OUT"/*/*.png >/dev/null 2>&1 || { echo "Keine Screenshots erzeugt" >&2; exit 1; }
+          fail=0
+          for f in "$OUT"/*/*.png; do
+            w=$(sips -g pixelWidth "$f" | awk '/pixelWidth/ {print $2}')
+            h=$(sips -g pixelHeight "$f" | awk '/pixelHeight/ {print $2}')
+            case "$f" in
+              */ipad-13/*) allowed="$OK_IPAD" ;;
+              *) allowed="$OK_IPHONE" ;;
+            esac
+            if echo " $allowed " | grep -q " ${w}x${h} "; then mark="ok"; else mark="PASST NICHT"; fail=1; fi
+            printf '%-60s %5s x %5s  %s\n' "${f#$OUT/}" "$w" "$h" "$mark"
+          done
+          if [ "$fail" = "1" ]; then
+            echo "Mindestens ein Bild hat keine zulässige Größe – anderes Simulatorgerät wählen (IPAD_PATTERNS / IPHONE_PATTERNS)." >&2
+            exit 1
+          fi
+    artifacts:
+      - build/screenshots/**/*.png
+      - simulators.txt
+    publishing:
+      email:
+        recipients:
+          - info@via-jugendweihe.de
+        notify:
+          success: true
+          failure: true

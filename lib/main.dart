@@ -14,6 +14,7 @@ import 'models.dart';
 import 'screens/hub.dart';
 import 'screens/pair.dart';
 import 'screens/scan.dart';
+import 'screenshot.dart';
 import 'secure_store.dart';
 import 'sync.dart';
 import 'theme.dart';
@@ -25,20 +26,33 @@ Future<void> main() async {
   try {
     await AppDb.migrateCredentialsToSecureStorage();
   } catch (_) {}
-  // Offene Scans aller Events einmal nachreichen und Manifest-Delta holen –
-  // im Hintergrund, blockiert die Oberfläche nicht.
-  unawaited(SyncService.syncAllOnce());
-  runApp(const ProviderScope(child: ViaScanApp()));
+  Widget? screenshotWidget;
+  if (screenshotActive) {
+    // Store-Screenshots (--dart-define=VIA_SCREENSHOT=…): Demo-Daten statt Sync, siehe screenshot.dart.
+    screenshotWidget = await screenshotTarget();
+  } else {
+    // Offene Scans aller Events einmal nachreichen und Manifest-Delta holen –
+    // im Hintergrund, blockiert die Oberfläche nicht.
+    unawaited(SyncService.syncAllOnce());
+  }
+  runApp(ProviderScope(child: ViaScanApp(screenshotWidget: screenshotWidget)));
 }
 
 class ViaScanApp extends StatelessWidget {
-  const ViaScanApp({super.key});
+  /// Bildschirm, der im Screenshot-Modus über der Eventliste geöffnet wird.
+  final Widget? screenshotWidget;
+  const ViaScanApp({super.key, this.screenshotWidget});
+
+  static final GlobalKey<NavigatorState> _navigator = GlobalKey<NavigatorState>();
 
   @override
   Widget build(BuildContext context) {
+    screenshotOpen(_navigator, screenshotWidget);
     return MaterialApp(
       title: 'VIA Tickets Scan',
       theme: Via.theme(),
+      navigatorKey: _navigator,
+      debugShowCheckedModeBanner: !screenshotActive,
       home: const EventListScreen(),
     );
   }

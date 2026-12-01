@@ -19,6 +19,7 @@ import '../db.dart';
 import '../demo.dart';
 import '../models.dart';
 import '../qr_verify.dart';
+import '../screenshot.dart';
 import '../sounds.dart';
 import '../sync.dart';
 import '../theme.dart';
@@ -29,7 +30,10 @@ import 'search.dart';
 
 class ScanScreen extends StatefulWidget {
   final PairedEvent event;
-  const ScanScreen({super.key, required this.event});
+
+  /// Screenshot-Modus: dieses Ticket wird nach dem ersten Frame ausgewertet, das Ergebnis bleibt stehen.
+  final String? screenshotTicketUuid;
+  const ScanScreen({super.key, required this.event, this.screenshotTicketUuid});
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
@@ -79,6 +83,18 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     _sync.start();
     unawaited(_refreshCounts());
     unawaited(_loadAlerts());
+    if (widget.screenshotTicketUuid != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_screenshotEvaluate(widget.screenshotTicketUuid!)));
+    }
+  }
+
+  /// Screenshot-Modus: Ticket wie nach einem Kamera-Scan auswerten (gleicher Weg, echte Buchung im Demo-Event).
+  Future<void> _screenshotEvaluate(String uuid) async {
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    final t = await AppDb.ticketByUuid(widget.event.localId, uuid);
+    if (t == null || !mounted) return;
+    _lastRaw = demoPayload(uuid);
+    await _evaluateTicket(t, manual: false);
   }
 
   @override
@@ -263,10 +279,13 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     if (r.verdict == ScanVerdict.ok) {
       unawaited(HapticFeedback.lightImpact());
       unawaited(Sounds.ok());
-      _autoClose = Timer(_autoCloseOk, _closeResult);
-      _countdown = Timer.periodic(const Duration(milliseconds: 100), (_) {
-        if (mounted) setState(() {});
-      });
+      if (!screenshotActive) {
+        // Im Screenshot-Modus bleibt Grün stehen (kein Countdown).
+        _autoClose = Timer(_autoCloseOk, _closeResult);
+        _countdown = Timer.periodic(const Duration(milliseconds: 100), (_) {
+          if (mounted) setState(() {});
+        });
+      }
     } else if (r.verdict == ScanVerdict.checkedOut) {
       unawaited(Sounds.warn());
     } else {
@@ -381,7 +400,8 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       backgroundColor: Via.scanDark,
       body: Stack(
         children: [
-          Positioned.fill(child: MobileScanner(controller: _cam, onDetect: _onDetect)),
+          // Screenshot-Modus: dunkler Platzhalter statt Kamera (Simulator hat keine Kamera, kein Berechtigungsdialog).
+          Positioned.fill(child: screenshotActive ? _cameraPlaceholder() : MobileScanner(controller: _cam, onDetect: _onDetect)),
           // leichte Abdunklung über dem Kamerabild, damit die weiße Schrift trägt
           Positioned.fill(child: IgnorePointer(child: Container(color: Colors.black.withValues(alpha: .25)))),
           SafeArea(
@@ -510,6 +530,17 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       ]),
     );
   }
+
+  /// Kamera-Ersatz für Store-Screenshots: dunkler Verlauf wie ein abgedunkelter Saal.
+  Widget _cameraPlaceholder() => const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Via.scanDark2, Via.scanDark, Color(0xFF060A0E)],
+          ),
+        ),
+      );
 
   Widget _squareButton(IconData icon, String tooltip, VoidCallback onTap) => Tooltip(
         message: tooltip,
@@ -684,8 +715,8 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     }
     final seat = t == null ? '' : [if (t.table != null && t.table!.isNotEmpty) t.table!, if (t.seat != null && t.seat!.isNotEmpty) t.seat!].join(' · ');
 
-    double remain = 0;
-    if (ok && _resultAt != null) {
+    double remain = screenshotActive ? 1 : 0;
+    if (ok && _resultAt != null && !screenshotActive) {
       final el = DateTime.now().difference(_resultAt!).inMilliseconds / _autoCloseOk.inMilliseconds;
       remain = (1 - el).clamp(0.0, 1.0);
     }

@@ -531,6 +531,29 @@ class AppDb {
         conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
+  /// Mehrere Journaleinträge auf einmal (Screenshot-/Demo-Daten). Duplikate werden ignoriert.
+  static Future<void> logCheckinMany(List<Map<String, Object?>> rows) async {
+    if (rows.isEmpty) return;
+    final batch = (await db).batch();
+    for (final r in rows) {
+      batch.insert('checkin_log', r, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// Journal, Scanner-Kopplungen, Queue und Meldungen eines Events leeren (Screenshot-Modus).
+  static Future<void> clearJournal(int localEventId) async {
+    final d = await db;
+    for (final table in const ['checkin_log', 'hub_clients', 'pending_checkins', 'sync_alerts']) {
+      await d.delete(table, where: 'local_event_id = ?', whereArgs: [localEventId]);
+    }
+  }
+
+  /// Zähler und letzte Aktivität eines gekoppelten Scanners setzen (Screenshot-Daten).
+  static Future<void> updateHubClient(int id, {required int scans, required String lastSeen}) async {
+    await (await db).update('hub_clients', {'scans': scans, 'last_seen': lastSeen}, where: 'id = ?', whereArgs: [id]);
+  }
+
   /// Letzter erfolgreicher Einlass-Scan eines Tickets (Konfliktinfo).
   static Future<Map<String, Object?>?> lastOkEntry(int localEventId, String ticketUuid) async {
     final rows = await (await db).query('checkin_log',

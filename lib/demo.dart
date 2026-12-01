@@ -34,7 +34,7 @@ const List<Map<String, Object?>> _guests = [
   {'name': 'Max Mustermann', 'type': 'Gast', 'table': null, 'seat': null, 'age': 16, 'ampel': 'yellow', 'curfew_end': '24:00'},
   {'name': 'Lena Mustermann', 'type': 'Gast', 'table': null, 'seat': null, 'age': 15, 'ampel': 'red', 'curfew_end': '22:00'},
   {'name': 'Tim Testgast', 'type': 'Gast', 'table': null, 'seat': null, 'age': 18, 'ampel': 'green'},
-  {'name': 'Storno Beispiel', 'type': 'Gast', 'table': null, 'seat': null, 'age': 20, 'ampel': 'green', 'status': 'cancelled'},
+  {'name': 'Sophie Beispiel', 'type': 'Gast', 'table': null, 'seat': null, 'age': 20, 'ampel': 'green', 'status': 'cancelled'},
   {'name': 'Paul Pünktlich', 'type': 'Gästekarte Parkett vorn', 'table': 'Vorn Rechts', 'seat': 'Reihe 3 · Platz 14', 'age': 38, 'ampel': 'green'},
 ];
 
@@ -59,7 +59,7 @@ Future<int> createDemoEvent() async {
   final rnd = Random(7);
   for (var i = 0; i < _guests.length; i++) {
     final g = _guests[i];
-    final uuid = _uuidFor(i);
+    final uuid = demoUuidFor(i);
     tickets.add(Ticket(
       uuid: uuid,
       no: 'DEMO-${(i + 1).toString().padLeft(3, '0')}',
@@ -84,9 +84,12 @@ String _today(String time) {
   return '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')} $time';
 }
 
-/// Deterministische Demo-UUIDs (gültiges Format).
-String _uuidFor(int i) {
-  final h = sha256.convert(utf8.encode('via-demo-$i')).toString();
+/// Deterministische Demo-UUIDs (gültiges Format); Index wie in der Gästeliste.
+String demoUuidFor(int i) => demoUuidFromKey('via-demo-$i');
+
+/// UUID im gültigen Format aus einem beliebigen Schlüssel (Demo- und Screenshot-Daten).
+String demoUuidFromKey(String key) {
+  final h = sha256.convert(utf8.encode(key)).toString();
   return '${h.substring(0, 8)}-${h.substring(8, 12)}-4${h.substring(13, 16)}-a${h.substring(17, 20)}-${h.substring(20, 32)}';
 }
 
