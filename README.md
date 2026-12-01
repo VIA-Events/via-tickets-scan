@@ -36,8 +36,8 @@ Soll die ID exakt `de.via.tickets.scan` lauten, nach dem Erzeugen anpassen:
 
 | Plattform | Wert | Wo |
 |---|---|---|
-| Android | `minSdk = 21` (mobile_scanner, flutter_secure_storage) | `android/app/build.gradle` → `defaultConfig` |
-| iOS | Deployment Target `12.0` | `ios/Podfile` (`platform :ios, '12.0'`) und Xcode → Runner → General |
+| Android | `minSdk = flutter.minSdkVersion` (Flutter-Standard, in Flutter 3.47 = 24; mobile_scanner 7 braucht mindestens 23) | `android/app/build.gradle.kts` → `defaultConfig` |
+| iOS | Deployment Target `15.0` (`IPHONEOS_DEPLOYMENT_TARGET`) | `ios/Runner.xcodeproj/project.pbxproj`; die `Podfile` erzeugt Flutter beim Build selbst |
 
 ### Berechtigungen (Kamera)
 
@@ -56,7 +56,11 @@ Soll die ID exakt `de.via.tickets.scan` lauten, nach dem Erzeugen anpassen:
 <uses-feature android:name="android.hardware.camera" android:required="true" />
 ```
 
-`mobile_scanner` fordert die Laufzeit-Berechtigung selbst an.
+`mobile_scanner` fordert die Laufzeit-Berechtigung selbst an. Seit 01.12.2026 läuft `mobile_scanner` 7.x: auf iOS
+liest Apples Vision-Framework die QR-Codes (vorher Google MLKit), auf Android weiterhin MLKit. Grund für den
+Wechsel: Die MLKit-Frameworks haben keinen arm64-Simulator-Slice, iOS-26-Simulatoren führen aber kein x86_64 mehr
+aus – der Screenshot-Workflow scheiterte deshalb mit „Framework 'Pods_Runner' not found". Nach dem Wechsel ist der
+Kamera-Scan auf einem echten iPhone neu zu prüfen (QR im Dunkeln, Licht-Knopf, Pairing-QR).
 
 ### flutter_secure_storage
 
@@ -161,7 +165,9 @@ Lokal ausprobieren (Android-Emulator oder Gerät): `flutter run --dart-define=VI
 
 1. Codemagic → App „via-tickets-scan" → **Start new build** → Branch `main`, Workflow **„Store-Screenshots
    (iOS-Simulator)"** (`screenshots`). Kein Signieren, keine Integration nötig. Dauer etwa 15–25 Minuten
-   (acht Simulator-Builds, einer je Bildschirm).
+   (acht Simulator-Builds, einer je Bildschirm). Voraussetzung ist `mobile_scanner` ab 7.0 (seit 01.12.2026,
+   siehe „Berechtigungen (Kamera)"): Mit 5.x brach der erste Lauf im Linker mit „Framework 'Pods_Runner' not
+   found" ab, weil die MLKit-Pods nicht für arm64-Simulatoren gebaut werden.
 2. Der Workflow sucht die Simulatoren „iPad Pro 13-inch (M4)" und „iPhone 16 Pro Max"; fehlen sie auf dem
    Image, nimmt er das nächste passende Gerät (Muster in `IPAD_PATTERNS` / `IPHONE_PATTERNS`) oder legt eines
    an. Statusleiste steht auf 9:41 Uhr und vollem Akku. Der letzte Schritt prüft jede PNG-Größe mit `sips`;

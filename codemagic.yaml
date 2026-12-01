@@ -107,6 +107,9 @@ workflows:
     # einem 13-Zoll-iPad- und einem 6,9-Zoll-iPhone-Simulator und fotografiert den Bildschirm mit
     # `xcrun simctl io … screenshot`. Ergebnis: build/screenshots/<gerät>/<bildschirm>.png als Artefakte.
     # Ablauf und Zuordnung in App Store Connect: README.md, Abschnitt „Store-Screenshots".
+    # Braucht mobile_scanner ab 7.0 (Vision statt MLKit auf iOS): Die MLKit-Frameworks von 5.x/6.x haben keinen
+    # arm64-Simulator-Slice, der M2-Runner baut aber arm64 – erster Lauf am 01.12.2026 scheiterte im Linker mit
+    # „Framework 'Pods_Runner' not found".
     name: Store-Screenshots (iOS-Simulator)
     max_build_duration: 35 # Ziel unter 25 Minuten; Reserve für den ersten CocoaPods-Lauf
     instance_type: mac_mini_m2

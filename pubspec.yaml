@@ -10,7 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   # Kamera/QR
-  mobile_scanner: ^5.1.1
+  mobile_scanner: ^7.5.0
   # HTTP
   dio: ^5.4.0
   # State

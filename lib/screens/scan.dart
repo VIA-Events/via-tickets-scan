@@ -103,7 +103,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     _countdown?.cancel();
     _line.dispose();
     _sync.stop();
-    _cam.dispose();
+    unawaited(_cam.dispose()); // seit mobile_scanner 7 asynchron
     super.dispose();
   }
 
